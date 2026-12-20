@@ -19,7 +19,7 @@ the crypto adapters use public REST endpoints, and the MT5 adapter uses
 the operator's already-logged-in local terminal.
 """
 
-__version__ = "0.1.0"
+__version__ = "2.0.0"
 
 __all__ = [
     "models",
@@ -28,4 +28,8 @@ __all__ = [
     "adapters",
     "structure",
     "orderflow",
+    "agents",
+    "storage",
+    "paper",
+    "runtime",
 ]

@@ -94,6 +94,22 @@ class TelegramSender:
     def __init__(self, dry_run: bool = True):
         self.dry_run = dry_run
 
+    @classmethod
+    def from_env(cls) -> "TelegramSender":
+        """Real sending only when BOTH env vars exist; else dry-run.
+
+        Tokens are read from the environment at send time and are
+        never stored in code, config files, or the database.
+        """
+        import os
+        configured = bool(os.environ.get("TELEGRAM_BOT_TOKEN")
+                          and os.environ.get("TELEGRAM_CHAT_ID"))
+        return cls(dry_run=not configured)
+
+    @property
+    def configured(self) -> bool:
+        return not self.dry_run
+
     def send(self, text: str) -> bool:
         if self.dry_run:
             print("[TELEGRAM DRY-RUN]\n" + text)

@@ -1,6 +1,7 @@
 """Command line interface: python -m trading_desk <command>.
 
-Subcommands: demo, backtest, live-btc, dashboard.  Alert-only
+Subcommands: demo, backtest, live-btc, dashboard, run (V2 full
+system), init-db, agents-demo, paper-report.  Alert-only
 throughout; live mode polls public Binance data and sends dry-run
 alerts.  There is no order-execution path in this package.
 """
@@ -322,6 +323,90 @@ def _cmd_dashboard(args) -> int:
     return 0
 
 
+
+def _cmd_run(args) -> int:
+    """V2 full system: BTC + Gold bots, agents, paper, dashboard."""
+    import os
+    import webbrowser
+    from .dashboard import make_server
+    from .runtime import DeskRuntime
+    runtime = DeskRuntime(db_path=args.db, poll_seconds=args.poll_seconds)
+    sender = runtime.sender
+    print("AI Trading Desk V2 — ALERT-ONLY + PAPER TRADING")
+    print("Telegram:", "configured (env)" if sender.configured
+          else "dry-run (TELEGRAM_BOT_TOKEN/CHAT_ID env nahi hai)")
+    print("Gold: MT5 terminal mile to real broker data, warna "
+          "labelled SYNTHETIC feed.")
+    runtime.start()
+    server = make_server(runtime.get_state, port=args.port)
+    url = f"http://127.0.0.1:{args.port}"
+    print(f"Dashboard: {url}  (band karne ke liye Ctrl+C / STOP.bat)")
+    if not args.no_browser and not os.environ.get("TRADING_DESK_NO_BROWSER"):
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        if args.once:
+            import time as _t
+            _t.sleep(args.run_seconds)
+            print(json.dumps(runtime.poll_all(), default=str, indent=1))
+            print("Paper:", json.dumps(runtime.storage.performance(),
+                                       default=str))
+            print("Signals:", runtime.storage.signal_counts())
+        else:
+            server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nBand ho raha hai (safe shutdown)...")
+    finally:
+        server.server_close()
+        runtime.stop()
+    return 0
+
+
+def _cmd_init_db(args) -> int:
+    from .storage import Storage
+    storage = Storage(args.db)
+    storage.set_state("initialized_by", "init-db")
+    print(f"SQLite database taiyaar: {args.db} "
+          "(signals, agent_reports, paper_trades, feed_health, bot_state)")
+    storage.close()
+    return 0
+
+
+def _cmd_agents_demo(_args) -> int:
+    from .agents import ResearchTeam, format_agent_summary
+    from .demo import synthetic_candles
+    candles = synthetic_candles(n=80)
+    strategies = [cls("BTCUSDT") for cls in ALL_STRATEGIES]
+    latest = None
+    for candle in candles:
+        for strategy in strategies:
+            for signal in strategy.on_candle(candle):
+                if signal.level >= 2:
+                    latest = signal
+    if latest is None:
+        print("Synthetic demo mein L2/L3 signal nahi mila.")
+        return 1
+    team = ResearchTeam()
+    reports = team.analyze_sync(latest, candles,
+                                {"risk": {"daily_r": 0.0,
+                                          "consecutive_losses": 0,
+                                          "open_positions": 0}})
+    print("SYNTHETIC DEMO DATA — not real market data")
+    print(format_agent_summary(latest, reports))
+    team.shutdown()
+    return 0
+
+
+def _cmd_paper_report(args) -> int:
+    from .storage import Storage
+    storage = Storage(args.db)
+    print(json.dumps(storage.performance(), indent=1, default=str))
+    print("Signal counts:", storage.signal_counts())
+    storage.close()
+    return 0
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="trading_desk",
@@ -347,9 +432,29 @@ def main(argv=None) -> int:
     dashboard = sub.add_parser("dashboard", help="serve demo dashboard")
     dashboard.add_argument("--port", type=int, default=8765)
 
+    run = sub.add_parser("run", help="V2 full system (bots+agents+dashboard)")
+    run.add_argument("--port", type=int, default=8765)
+    run.add_argument("--poll-seconds", type=int, default=60)
+    run.add_argument("--db", default="data/trading_desk.db")
+    run.add_argument("--once", action="store_true",
+                     help="run briefly, print health, exit (testing)")
+    run.add_argument("--run-seconds", type=int, default=5)
+    run.add_argument("--no-browser", action="store_true")
+
+    init_db = sub.add_parser("init-db", help="create SQLite database")
+    init_db.add_argument("--db", default="data/trading_desk.db")
+
+    sub.add_parser("agents-demo", help="7 agents on synthetic signal")
+
+    paper = sub.add_parser("paper-report", help="paper trading performance")
+    paper.add_argument("--db", default="data/trading_desk.db")
+
     args = parser.parse_args(argv)
     handlers = {"demo": _cmd_demo, "backtest": _cmd_backtest,
-                "live-btc": _cmd_live_btc, "dashboard": _cmd_dashboard}
+                "live-btc": _cmd_live_btc, "dashboard": _cmd_dashboard,
+                "run": _cmd_run, "init-db": _cmd_init_db,
+                "agents-demo": _cmd_agents_demo,
+                "paper-report": _cmd_paper_report}
     if args.command not in handlers:
         parser.print_help()
         return 2

@@ -7,6 +7,7 @@ not supported and the page says so.  Alert-only: no order controls.
 from __future__ import annotations
 
 import html
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _CSS = """
@@ -49,6 +50,71 @@ def _status_card(title: str, info, signals) -> str:
               in (title.upper(), "BTCUSDT" if title == "BTC" else "XAUUSD")]
     rows += f"<div>Active setups: {len(active)}</div>"
     return f'<div class="card"><h2>{_esc(title)}</h2>{rows}</div>'
+
+
+def _v2_sections(state: dict) -> str:
+    parts = []
+    bots = state.get("bots") or {}
+    if bots:
+        rows = "".join(
+            f"<tr><td>{_esc(sym)}</td><td>{_esc(info.get('source'))}</td>"
+            f"<td>{_esc((info.get('health') or {}).get('status', '—'))}</td>"
+            f"<td>{_esc(info.get('polls'))}</td>"
+            f"<td>{_esc(info.get('signals_emitted'))}</td></tr>"
+            for sym, info in bots.items())
+        parts.append("<h2>Bots (independent)</h2><table>"
+                     "<tr><th>Bot</th><th>Data source</th><th>Status</th>"
+                     f"<th>Polls</th><th>Signals</th></tr>{rows}</table>")
+    names = state.get("agent_names") or []
+    if names:
+        parts.append("<h2>AI Research Team (7 agents, async — signal "
+                     "block nahi karte)</h2><p>" +
+                     " • ".join(_esc(n) for n in names) + "</p>")
+    agents = state.get("agents") or {}
+    for setup_id, reports in agents.items():
+        rows = "".join(
+            f"<tr><td>{_esc(r.get('agent'))}</td>"
+            f"<td>{_esc(r.get('stance'))}</td>"
+            f"<td>{_esc(r.get('summary'))}</td></tr>" for r in reports)
+        parts.append(f"<h3>Agent reports — {_esc(setup_id)}</h3><table>"
+                     f"<tr><th>Agent</th><th>Stance</th><th>Summary</th>"
+                     f"</tr>{rows}</table>")
+    paper = state.get("paper") or {}
+    if paper:
+        parts.append(
+            "<h2>Paper Trading (simulated, real paisa nahi)</h2>"
+            f"<p>Open: {_esc(paper.get('open_trades'))} • Closed: "
+            f"{_esc(paper.get('closed_trades'))} • Net: "
+            f"{_esc(paper.get('net_r'))}R • Win rate: "
+            f"{_esc(paper.get('win_rate_label'))}</p>")
+    trades = state.get("paper_trades") or []
+    if trades:
+        rows = "".join(
+            f"<tr><td>{_esc(t.get('instrument'))}</td>"
+            f"<td>{_esc(t.get('direction'))}</td>"
+            f"<td>{_fmt(t.get('entry'))}</td>"
+            f"<td>{_esc(t.get('status'))}</td>"
+            f"<td>{_esc(t.get('exit_reason') or '—')}</td>"
+            f"<td>{_esc(t.get('r_multiple') if t.get('r_multiple') is not None else '—')}</td></tr>"
+            for t in trades)
+        parts.append("<table><tr><th>Instrument</th><th>Dir</th>"
+                     "<th>Entry</th><th>Status</th><th>Exit</th><th>R</th>"
+                     f"</tr>{rows}</table>")
+    history = state.get("signal_history") or []
+    if history:
+        rows = "".join(
+            f"<tr><td>{_esc(h.get('ts'))}</td>"
+            f"<td>{_esc(h.get('instrument'))}</td>"
+            f"<td>L{_esc(h.get('level'))}</td>"
+            f"<td>{_esc(h.get('direction'))}</td>"
+            f"<td>{_esc(h.get('strategy'))}</td>"
+            f"<td>{'BLOCKED: ' + _esc(h.get('block_reason')) if h.get('risk_blocked') else 'sent' if h.get('alert_sent') else '—'}</td></tr>"
+            for h in history)
+        parts.append("<h2>Signal history (SQLite)</h2><table>"
+                     "<tr><th>Time (UTC)</th><th>Instrument</th><th>Level</th>"
+                     "<th>Dir</th><th>Strategy</th><th>Alert</th></tr>"
+                     f"{rows}</table>")
+    return "".join(parts)
 
 
 def render_dashboard(state: dict) -> str:
@@ -116,6 +182,7 @@ notifications for manual review; nothing is traded automatically.</div>
 <p class="muted">Strategy toggles are read-only in v1 — enable/disable
 from configuration, not from this page.</p>
 <table><tr><th>Strategy</th><th>State</th></tr>{toggle_rows}</table>
+{_v2_sections(state)}
 </body>
 </html>"""
 
@@ -126,6 +193,18 @@ def make_server(state_provider, host: str = "127.0.0.1", port: int = 8765):
         def do_GET(self):  # noqa: N802 - http.server API
             state = state_provider() if callable(state_provider) \
                 else state_provider
+            if self.path in ("/api/state", "/api/health"):
+                payload = state if self.path == "/api/state" else {
+                    "status": "OK", "alert_only": True,
+                    "bots": state.get("bots", {}),
+                    "feed_health": state.get("feed_health", {})}
+                body = json.dumps(payload, default=str).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             body = render_dashboard(state).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -141,7 +220,7 @@ def make_server(state_provider, host: str = "127.0.0.1", port: int = 8765):
 
 def serve(state_provider, host: str = "127.0.0.1", port: int = 8765) -> None:
     server = make_server(state_provider, host=host, port=port)
-    print(f"Dashboard on http://{host}:{port} (alert-only, read-only v1)")
+    print(f"Dashboard on http://{host}:{port} (alert-only V2, /api/state)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

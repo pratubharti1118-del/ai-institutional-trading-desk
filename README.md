@@ -272,3 +272,20 @@ confirm/cancel **nahi** karta.
   me, MT5 password sirf MT5 terminal me.
 - ⚠️ REST polling ki wajah se alerts me kuch seconds ki deri ho sakti hai —
   ye scalping system nahi hai.
+---
+
+## V2 (2026-12-20) — 7 Agents + Paper Trading + SQLite
+
+Windows par sabse asaan: **START.bat** double-click karo, dashboard
+browser me khulega (http://127.0.0.1:8765). Band karne ke liye
+**STOP.bat**. Detail: `docs/INSTALLATION_GUIDE.md`.
+
+Naye commands:
+- `python -m trading_desk run` — poora V2 system (BTC + Gold bots,
+  7 agents async, paper trading, dashboard)
+- `python -m trading_desk init-db` — SQLite database banao
+- `python -m trading_desk agents-demo` — 7 agents synthetic signal par
+- `python -m trading_desk paper-report` — paper performance (honest)
+
+Reports: `FINAL_IMPLEMENTATION_REPORT.md`, `docs/TEST_REPORT.md`,
+`docs/BACKTEST_REPORT.md`, `docs/TROUBLESHOOTING.md`, `NOTICE.md`.
