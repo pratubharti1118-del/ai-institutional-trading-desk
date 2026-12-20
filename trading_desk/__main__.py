@@ -311,13 +311,41 @@ def _cmd_dashboard(args) -> int:
     latest: dict = {}
     for signal in signals:
         latest[signal.setup_id] = signal
+    from .runtime import SYNTHETIC_GOLD_LABEL, _candle_dict, \
+        _price_stats, synthetic_gold_candles
+    gold_candles = synthetic_gold_candles()
     state = {
+        "version": "V2", "alert_only": True,
         "btc": {"status": SYNTHETIC_LABEL, "symbol": "BTCUSDT"},
-        "gold": {"status": "no demo feed", "symbol": "XAUUSD"},
+        "gold": {"status": SYNTHETIC_GOLD_LABEL, "symbol": "XAUUSD"},
+        "bots": {
+            "BTCUSDT": {"source": SYNTHETIC_LABEL, "polls": 1,
+                        "signals_emitted": len(latest),
+                        "health": {"status": SYNTHETIC_LABEL,
+                                   "candles": len(candles)},
+                        **_price_stats(candles),
+                        "candles": [_candle_dict(c)
+                                    for c in candles[-120:]]},
+            "XAUUSD": {"source": SYNTHETIC_GOLD_LABEL, "polls": 1,
+                       "signals_emitted": 0,
+                       "health": {"status": SYNTHETIC_GOLD_LABEL,
+                                  "candles": len(gold_candles)},
+                       **_price_stats(gold_candles),
+                       "candles": [_candle_dict(c)
+                                   for c in gold_candles[-120:]]},
+        },
         "active_signals": list(latest.values()),
         "feed_health": {"source": "SYNTHETIC DEMO",
                         "candles": len(candles)},
         "strategies": {s.name: s.enabled for s in strategies},
+        "paper": {"open_trades": 0, "closed_trades": 0, "net_r": 0,
+                  "win_rate_label": "INSUFFICIENT SAMPLE (n=0, need 100)",
+                  "by_strategy": {}},
+        "paper_trades": [], "signal_history": [],
+        "signal_counts": {}, "agents": {}, "agents_by_name": {},
+        "feed_health_log": [], "equity_curve": [],
+        "risk": {"daily_r": 0.0, "consecutive_losses": 0,
+                 "emergency_stop": False},
     }
     serve(lambda: state, port=args.port)
     return 0

@@ -255,11 +255,18 @@ class DeskRuntime:
             "alert_only": True,
             "started_at": (self.started_at.isoformat()
                            if self.started_at else None),
+            "generated_at": _now_iso(),
             "bots": {s: {"source": b.source_label, "polls": b.polls,
                          "signals_emitted": b.signals_emitted,
                          "last_error": b.last_error,
-                         "health": self.health.get(s, {})}
+                         "health": self.health.get(s, {}),
+                         **_price_stats(b.candles),
+                         "candles": [_candle_dict(c)
+                                     for c in b.candles[-120:]]}
                      for s, b in self.bots.items()},
+            "agents_by_name": self.storage.latest_agent_by_name(),
+            "feed_health_log": self.storage.feed_health_log(limit=30),
+            "equity_curve": self.storage.equity_curve(),
             "btc": self.health.get("BTCUSDT", {}),
             "gold": self.health.get("XAUUSD", {}),
             "feed_health": self.health,
@@ -291,3 +298,26 @@ class _PaperPosition:
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _candle_dict(c) -> dict:
+    return {"ts": c.ts.isoformat(), "open": c.open, "high": c.high,
+            "low": c.low, "close": c.close, "volume": c.volume}
+
+
+def _price_stats(candles) -> dict:
+    """Last price + change over the fetched candle window (labelled
+    by window length, not claimed as exact 24h)."""
+    if not candles:
+        return {"last_price": None, "change_pct": None,
+                "window_hours": None, "candles_scanned": 0,
+                "window_high": None, "window_low": None}
+    first, last = candles[0], candles[-1]
+    change = ((last.close - first.open) / first.open * 100.0
+              if first.open else None)
+    return {"last_price": last.close,
+            "change_pct": round(change, 3) if change is not None else None,
+            "window_hours": round(len(candles) * 5 / 60.0, 1),
+            "candles_scanned": len(candles),
+            "window_high": max(c.high for c in candles),
+            "window_low": min(c.low for c in candles)}

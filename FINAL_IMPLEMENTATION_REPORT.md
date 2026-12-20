@@ -26,15 +26,22 @@ jaan-bujhkar NAHI joda gaya.
   (100 trades se pehle win-rate claim nahi).
 - **Telegram**: env token ho to asli alert + agent follow-up;
   na ho to dry-run print. Token code/git/DB me kabhi nahi.
-- **Dashboard**: http://127.0.0.1:8765 — bots health, signals,
-  agent reports, paper trades, history; /api/state + /api/health JSON.
+- **Dashboard (professional, V2.1)**: http://127.0.0.1:8765 — dark
+  trading-desk design (laptop + iPad responsive, inline CSS/JS/canvas,
+  koi CDN nahi, offline chalta hai): IST clock + feed-health pills,
+  BTC/Gold cards (last price, window change, source label, candlestick
+  chart), L1/L2/L3 signals table (Entry/SL/TP1-3/RR/reasons), 7-agent
+  panel (latest verdict + evidence bar), paper panel (net R, equity
+  curve, strategy breakdown, insufficient-sample label), signal history
+  + feed-health log. Har 15s mein /api/state se auto-refresh (bina page
+  reload); /api/health bhi hai. Hosted snapshot alag se labelled hai.
 - **START.bat / STOP.bat** (+ start.sh/stop.sh), .env.example,
   .gitignore, NOTICE.md (license audit).
 - Zero budget: Python standard library only; optional MetaTrader5
   package sirf Windows laptop par gold ke liye.
 
 ## Verification (docs/TEST_REPORT.md, docs/BACKTEST_REPORT.md)
-- 90/90 automated tests pass.
+- 95/95 automated tests pass (dashboard V2.1 tests samet).
 - Live BTC scan real public data par OK (spot mirror labelled).
 - Dashboard HTTP/API smoke test pass. RSS ≈ 30 MB.
 - Backtest actual runs par based; saari strategies abhi

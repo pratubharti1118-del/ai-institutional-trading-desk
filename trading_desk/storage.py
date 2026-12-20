@@ -262,6 +262,39 @@ class Storage:
                 (symbol, source, status, detail, _now()))
             self._conn.commit()
 
+    def feed_health_log(self, limit: int = 30) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM feed_health ORDER BY id DESC LIMIT ?",
+                (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def latest_agent_by_name(self) -> dict[str, dict[str, Any]]:
+        """Most recent report per agent (dashboard 7-agent panel)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM agent_reports WHERE id IN "
+                "(SELECT MAX(id) FROM agent_reports GROUP BY agent)"
+            ).fetchall()
+        return {r["agent"]: dict(r) for r in rows}
+
+    def equity_curve(self) -> list[dict[str, Any]]:
+        """Cumulative paper R in close order (simulated, labelled)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT closed_at, r_multiple, strategy, instrument "
+                "FROM paper_trades WHERE status='CLOSED' "
+                "ORDER BY closed_at, id").fetchall()
+        curve, total = [], 0.0
+        for i, r in enumerate(rows, 1):
+            total += r["r_multiple"] or 0.0
+            curve.append({"n": i, "ts": r["closed_at"],
+                          "r": r["r_multiple"],
+                          "cum_r": round(total, 3),
+                          "strategy": r["strategy"],
+                          "instrument": r["instrument"]})
+        return curve
+
     def set_state(self, key: str, value: Any) -> None:
         with self._lock:
             self._conn.execute(
