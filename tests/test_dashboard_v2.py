@@ -143,7 +143,7 @@ class TestDashboardEndpoints(unittest.TestCase):
                         f"http://127.0.0.1:{port}/api/state",
                         timeout=5) as r:
                     payload = json.loads(r.read().decode())
-                self.assertEqual(payload["version"], "V2")
+                self.assertEqual(payload["version"], "V3")
                 self.assertEqual(len(payload["agent_names"]), 7)
                 self.assertIn("candles",
                               payload["bots"]["BTCUSDT"])

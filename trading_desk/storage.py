@@ -1,9 +1,10 @@
-"""SQLite storage for AI Trading Desk V2 (standard library only).
+"""SQLite storage for AI Trading Desk V3 (standard library only).
 
 Tables: signals (history), agent_reports, paper_trades, feed_health,
-bot_state (key/value). The database file lives next to the project by
-default (``data/trading_desk.db``) and is never committed to git.
-No credentials are stored here.
+bot_state (key/value), desk_events (V3 event log; see
+``trading_desk/events.py``). The database file lives next to the
+project by default (``data/trading_desk.db``) and is never committed
+to git. No credentials are stored here.
 """
 
 from __future__ import annotations
@@ -75,9 +76,21 @@ CREATE TABLE IF NOT EXISTS bot_state (
     value TEXT,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS desk_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT,
+    type TEXT,
+    agent TEXT,
+    instrument TEXT,
+    message TEXT,
+    setup_id TEXT,
+    level INTEGER,
+    meta TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_signals_ts ON signals(ts);
 CREATE INDEX IF NOT EXISTS idx_paper_status ON paper_trades(status);
 CREATE INDEX IF NOT EXISTS idx_agent_setup ON agent_reports(setup_id);
+CREATE INDEX IF NOT EXISTS idx_desk_events_type ON desk_events(type);
 """
 
 
@@ -251,6 +264,60 @@ class Storage:
                 f"need {MIN_SAMPLE_FOR_PROBABILITY})"),
             "by_strategy": by_strategy,
         }
+
+    # -- desk events (V3) --------------------------------------------------
+    def record_event(self, type, agent=None, instrument=None, message="",
+                     setup_id=None, level=None, meta=None,
+                     ts: str | None = None) -> int:
+        """Persist one desk event; returns its autoincrement id.
+
+        ``meta`` is stored as JSON text.  ``ts`` is normally supplied
+        by EventBus so the in-memory and persisted copies agree; when
+        omitted the current UTC time is used.
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                """INSERT INTO desk_events
+                   (ts, type, agent, instrument, message, setup_id,
+                    level, meta)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (ts or _now(), type, agent, instrument, message,
+                 setup_id, level, json.dumps(meta or {})))
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def recent_events(self, limit: int = 100,
+                      since_id: int = 0) -> list[dict[str, Any]]:
+        """Desk events, chronological ascending, ``meta`` as dict.
+
+        With ``since_id=0``: the most recent ``limit`` events.  With
+        ``since_id>0``: the next ``limit`` events after that id (so
+        incremental polling cannot skip events).
+        """
+        limit = max(0, int(limit))
+        if limit == 0:
+            return []
+        with self._lock:
+            if since_id:
+                rows = self._conn.execute(
+                    "SELECT * FROM desk_events WHERE id>? "
+                    "ORDER BY id ASC LIMIT ?",
+                    (int(since_id), limit)).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM desk_events "
+                    "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+                rows = list(reversed(rows))
+        events = []
+        for row in rows:
+            event = dict(row)
+            try:
+                meta = json.loads(event.get("meta") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                meta = {}
+            event["meta"] = meta if isinstance(meta, dict) else {}
+            events.append(event)
+        return events
 
     # -- feed health / state ---------------------------------------------
     def record_feed_health(self, symbol: str, source: str, status: str,

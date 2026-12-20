@@ -308,36 +308,78 @@ ALL_AGENTS: list[BaseAgent] = [
 ]
 AGENT_NAMES = [a.name for a in ALL_AGENTS]
 
+# Short task label per agent, used in V3 agent_started events (and by
+# the dashboard to show what each desk is doing right now).
+AGENT_TASKS = {
+    "Technical Analyst": "trend/EMA check",
+    "Liquidity Analyst": "liquidity map",
+    "Order Flow Analyst": "delta/CVD check",
+    "Quantitative Analyst": "stats/RR",
+    "Risk Management Analyst": "risk budget check",
+    "Macro Research Analyst": "session/news check",
+    "Strategy Supervisor": "final synthesis",
+}
+
 
 class ResearchTeam:
-    """Runs the 7 agents off the signal path (async, L2/L3 only)."""
+    """Runs the 7 agents off the signal path (async, L2/L3 only).
 
-    def __init__(self, storage=None, sender=None, max_workers: int = 2):
+    ``event_sink`` is an optional callable with the EventBus.emit
+    signature ``sink(type, agent=..., instrument=..., message=...,
+    setup_id=..., level=..., meta=...)``.  When given, analyze_sync
+    emits agent_started / agent_finished around every agent and a
+    handoff between consecutive agents (Technical -> Liquidity ->
+    Order Flow -> Quantitative -> Risk -> Macro -> Supervisor).
+    Event emission never blocks or breaks analysis.
+    """
+
+    def __init__(self, storage=None, sender=None, max_workers: int = 2,
+                 event_sink=None):
         self.storage = storage
         self.sender = sender
+        self.event_sink = event_sink
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="agents")
         self._lock = threading.Lock()
         self.latest: dict[str, list[AgentReport]] = {}
         self.completed = 0
 
+    def _emit(self, type, signal, agent=None, message="", meta=None):
+        if self.event_sink is None:
+            return
+        try:
+            self.event_sink(
+                type, agent=agent, instrument=signal.instrument,
+                message=message, setup_id=signal.setup_id,
+                level=signal.level, meta=meta or {})
+        except Exception:
+            pass  # observability must never break research
+
     def analyze_sync(self, signal, candles, context=None) -> list[AgentReport]:
         context = dict(context or {})
         reports: list[AgentReport] = []
-        for agent in ALL_AGENTS[:-1]:  # supervisor last, sees peers
+        for index, agent in enumerate(ALL_AGENTS):
+            if agent is ALL_AGENTS[-1]:
+                context["peer_reports"] = list(reports)
+            task = AGENT_TASKS.get(agent.name, "analysis")
+            self._emit("agent_started", signal, agent=agent.name,
+                       message=task, meta={"task": task})
             try:
-                reports.append(agent.analyze(signal, candles, context))
+                report = agent.analyze(signal, candles, context)
             except Exception as exc:  # one agent must not kill the team
-                reports.append(AgentReport(
+                report = AgentReport(
                     agent.name, "UNAVAILABLE", 0.0,
-                    f"Agent error (isolated): {exc}"))
-        context["peer_reports"] = reports
-        try:
-            reports.append(ALL_AGENTS[-1].analyze(signal, candles, context))
-        except Exception as exc:
-            reports.append(AgentReport(
-                ALL_AGENTS[-1].name, "UNAVAILABLE", 0.0,
-                f"Agent error (isolated): {exc}"))
+                    f"Agent error (isolated): {exc}")
+            reports.append(report)
+            self._emit("agent_finished", signal, agent=agent.name,
+                       message=f"{task}: {report.stance}",
+                       meta={"task": task, "stance": report.stance,
+                             "confidence": report.confidence})
+            if index + 1 < len(ALL_AGENTS):
+                nxt = ALL_AGENTS[index + 1]
+                self._emit("handoff", signal, agent=agent.name,
+                           message=f"{agent.name} -> {nxt.name}",
+                           meta={"to": nxt.name})
         return reports
 
     def analyze_async(self, signal, candles, context=None,

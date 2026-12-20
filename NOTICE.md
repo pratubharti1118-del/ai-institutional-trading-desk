@@ -14,6 +14,13 @@ nahi kiya gaya. Sirf architecture ideas liye gaye hain:
   Exness MT5 feeds istemal hote hain; OpenBB optional research data
   ke liye baad me joda ja sakta hai.
 
+V3 dashboard/office concept attribution (clean-room): agent-office
+visual concept in GitHub projects se inspired hai —
+harishkotra/agent-office (MIT), AgentSystemLabs/agent-office (MIT),
+vitormenoli/agent-office-3d (MIT), W17ant/Claude-Office (MIT).
+Inme se kisi ka code, asset ya text vendor/copy nahi kiya gaya;
+event system, dashboard aur pixel art apni implementation hain.
+
 Project kisi ek repository par nirbhar nahi hai. Python standard
 library only (Gold MT5 ke liye optional MetaTrader5 package, sirf
 Windows laptop par). Data providers/LLM APIs ki apni terms aur cost

@@ -1,4 +1,9 @@
-"""V2 runtime: two independent bots + master controller wiring.
+"""V3 runtime: two independent bots + master controller wiring.
+
+V3 adds the desk event system (``trading_desk/events.py``): scans,
+setups, the L3 risk gate, sent alerts, paper opens/closes and agent
+activity emit persisted events that the dashboard renders.  Events
+come only from these real code paths — no fabricated timers.
 
 BTC bot  : Binance public REST (futures; spot-mirror fallback labelled
            when futures is geo-blocked). Real aggressor delta.
@@ -24,6 +29,7 @@ from typing import Any, Callable
 from .adapters import BinanceAdapter, MT5GoldAdapter
 from .agents import ResearchTeam
 from .controller import MasterController
+from .events import EventBus
 from .models import Candle
 from .paper import PaperTradingEngine
 from .risk import RiskManager
@@ -144,13 +150,15 @@ class DeskRuntime:
                  btc_fetch=None, gold_fetch=None,
                  enable_agents: bool = True):
         self.storage = Storage(db_path)
+        self.events = EventBus(self.storage)
         self.sender = sender or TelegramSender.from_env()
         self.risk = RiskManager()
         self.controller = MasterController(
             risk_manager=self.risk, sender=self.sender)
         self.paper = PaperTradingEngine(self.storage)
         self.agents = ResearchTeam(storage=self.storage,
-                                   sender=self.sender) \
+                                   sender=self.sender,
+                                   event_sink=self.events.emit) \
             if enable_agents else None
         self.poll_seconds = poll_seconds
         self.bots = {
@@ -162,8 +170,26 @@ class DeskRuntime:
         self.health: dict[str, Any] = {}
         self.started_at: datetime | None = None
 
+    # -- events ------------------------------------------------------------
+    def _emit(self, type, agent=None, instrument=None, message="",
+              setup_id=None, level=None, meta=None) -> None:
+        """Emit via the EventBus; event logging never blocks alerts."""
+        try:
+            self.events.emit(type, agent=agent, instrument=instrument,
+                             message=message, setup_id=setup_id,
+                             level=level, meta=meta or {})
+        except Exception:
+            pass
+
     # -- signal path (fast; agents async) --------------------------------
     def _on_signal(self, signal, candles) -> None:
+        self._emit(
+            "setup_detected", instrument=signal.instrument,
+            message=(f"L{signal.level} {signal.direction} setup: "
+                     f"{signal.strategy}"),
+            setup_id=signal.setup_id, level=signal.level,
+            meta={"strategy": signal.strategy,
+                  "direction": signal.direction})
         open_positions = [
             _PaperPosition(t) for t in self.storage.open_paper_trades()]
         sent = self.controller.receive(signal, open_positions=open_positions)
@@ -174,8 +200,41 @@ class DeskRuntime:
             signal, risk_blocked=bool(blocked),
             block_reason=blocked[-1]["reason"] if blocked else None,
             alert_sent=bool(sent))
+        if signal.level == 3:
+            # The deterministic risk gate only blocks L3; L1/L2 watch
+            # alerts do not get a risk_check event.
+            reason = blocked[-1]["reason"] if blocked else ""
+            self._emit(
+                "risk_check", instrument=signal.instrument,
+                message=("Risk gate blocked L3: " + reason if blocked
+                         else "Risk gate passed L3"),
+                setup_id=signal.setup_id, level=signal.level,
+                meta={"result": "blocked" if blocked else "passed",
+                      "reason": reason})
+        if sent:
+            dry_run = bool(getattr(self.sender, "dry_run", False))
+            self._emit(
+                "signal_alert", instrument=signal.instrument,
+                message=(f"L{signal.level} {signal.instrument} "
+                         f"{signal.direction} — {signal.strategy}"
+                         + (" (Telegram dry-run)" if dry_run else "")),
+                setup_id=signal.setup_id, level=signal.level,
+                meta={"dry_run": dry_run, "sent": True,
+                      "strategy": signal.strategy,
+                      "direction": signal.direction})
         if signal.level == 3 and not blocked:
-            self.paper.on_signal(signal)
+            if self.paper.on_signal(signal):
+                self._emit(
+                    "paper_opened", instrument=signal.instrument,
+                    message=(f"Paper trade opened: {signal.direction} "
+                             f"{signal.instrument} @ {signal.entry} "
+                             f"(simulated, no real order)"),
+                    setup_id=signal.setup_id, level=signal.level,
+                    meta={"strategy": signal.strategy,
+                          "direction": signal.direction,
+                          "entry": signal.entry,
+                          "stop_loss": signal.stop_loss,
+                          "tp2": signal.tp2})
         if self.agents is not None and signal.level >= 2:
             context = {"risk": {
                 "daily_r": self.risk.daily_r,
@@ -187,10 +246,24 @@ class DeskRuntime:
     def _on_candle(self, candle) -> None:
         for closed in self.paper.on_candle(candle):
             self.risk.record_result(closed["r_multiple"], ts=candle.ts)
+            self._emit(
+                "paper_closed", instrument=candle.symbol,
+                message=(f"Paper trade closed: {closed['exit_reason']} "
+                         f"{closed['r_multiple']:+.2f}R (simulated)"),
+                setup_id=closed["setup_id"], level=3,
+                meta={"r_multiple": closed["r_multiple"],
+                      "exit_reason": closed["exit_reason"],
+                      "exit_price": closed.get("exit_price"),
+                      "strategy": closed.get("strategy"),
+                      "direction": closed.get("direction")})
 
     # -- polling with failure recovery ------------------------------------
     def poll_bot(self, symbol: str) -> dict:
         bot = self.bots[symbol]
+        previous_status = self.health.get(symbol, {}).get("status")
+        self._emit("scan_started", instrument=symbol,
+                   message=f"{symbol} scan started",
+                   meta={"source": bot.source_label})
         try:
             result = bot.poll_once(self._on_signal, self._on_candle)
             self.health[symbol] = {**result, "status": "OK",
@@ -198,6 +271,21 @@ class DeskRuntime:
             self.storage.record_feed_health(
                 symbol, result["source"], "OK",
                 f"candles={result['candles']} signals={result['signals']}")
+            self._emit(
+                "scan_completed", instrument=symbol,
+                message=(f"{symbol} scan completed: "
+                         f"{result['candles']} candles, "
+                         f"{result['signals']} signal(s)"),
+                meta={"candles": result["candles"],
+                      "new_candles": result.get("new_candles"),
+                      "signals": result["signals"],
+                      "source": result["source"]})
+            if previous_status == "ERROR":
+                self._emit(
+                    "feed_recovered", instrument=symbol,
+                    message=f"{symbol} feed recovered",
+                    meta={"source": result["source"],
+                          "candles": result["candles"]})
             return self.health[symbol]
         except Exception as exc:
             bot.last_error = str(exc)
@@ -207,6 +295,11 @@ class DeskRuntime:
                                    "polled_at": _now_iso()}
             self.storage.record_feed_health(
                 symbol, bot.source_label, "ERROR", str(exc)[:300])
+            self._emit(
+                "feed_error", instrument=symbol,
+                message=f"{symbol} feed error: {exc}",
+                meta={"error": str(exc)[:300],
+                      "source": bot.source_label})
             return self.health[symbol]
 
     def poll_all(self) -> dict:
@@ -250,9 +343,39 @@ class DeskRuntime:
             agent_latest = {
                 sid: [r.to_dict() for r in reports]
                 for sid, reports in list(self.agents.latest.items())[-5:]}
+        events = self.events.recent(limit=100)
+        # Search a wider window for alerts so a busy scan/agent log
+        # cannot push the latest Telegram alerts out of the panel.
+        telegram_alerts = []
+        for event in reversed(self.events.recent(limit=500)):
+            if event["type"] != "signal_alert":
+                continue
+            alert = dict(event)
+            meta = dict(event.get("meta") or {})
+            meta.setdefault(
+                "dry_run", bool(getattr(self.sender, "dry_run", False)))
+            alert["meta"] = meta
+            telegram_alerts.append(alert)
+            if len(telegram_alerts) >= 10:
+                break
+        telegram_configured = getattr(self.sender, "configured", None)
+        if telegram_configured is None:
+            telegram_configured = not getattr(self.sender, "dry_run", True)
         state.update({
-            "version": "V2",
+            "version": "V3",
             "alert_only": True,
+            "events": events,
+            "task_queue": _task_queue(events),
+            "telegram_alerts": telegram_alerts,
+            "config_summary": {
+                "alert_only": True,
+                "paper": True,
+                "poll_seconds": self.poll_seconds,
+                # Boolean only — the token itself never leaves env.
+                "telegram_configured": bool(telegram_configured),
+                "gold_source": self.bots["XAUUSD"].source_label,
+                "btc_source": self.bots["BTCUSDT"].source_label,
+            },
             "started_at": (self.started_at.isoformat()
                            if self.started_at else None),
             "generated_at": _now_iso(),
@@ -298,6 +421,85 @@ class _PaperPosition:
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _task_queue(events: list[dict]) -> list[dict]:
+    """Pipeline stages derived from the latest real events.
+
+    Each stage is ``waiting`` (no relevant event yet), ``active``
+    (started but not finished) or ``done`` (latest relevant event
+    completed it).  Nothing here is timer-driven.
+    """
+    def last_index(types, predicate=None):
+        found = None
+        for i, event in enumerate(events):
+            if event["type"] in types and \
+                    (predicate is None or predicate(event)):
+                found = i
+        return found
+
+    # scan: started without a completion/error after it -> active.
+    scan_start = last_index({"scan_started"})
+    scan_end = last_index(
+        {"scan_completed", "feed_error", "feed_recovered"})
+    if scan_start is None and scan_end is None:
+        scan = "waiting"
+    elif scan_start is not None and \
+            (scan_end is None or scan_start > scan_end):
+        scan = "active"
+    else:
+        scan = "done"
+
+    # analyze: done only once the Supervisor has finished; any other
+    # latest agent activity means research is still in progress.
+    analyze_idx = last_index(
+        {"agent_started", "agent_finished", "handoff"})
+    if analyze_idx is None:
+        analyze = "waiting"
+    else:
+        latest = events[analyze_idx]
+        analyze = ("done" if latest["type"] == "agent_finished"
+                   and latest.get("agent") == "Strategy Supervisor"
+                   else "active")
+
+    # risk: the gate runs only for L3, right after setup_detected.
+    risk_idx = last_index({"risk_check"})
+    l3_setup_idx = last_index(
+        {"setup_detected"}, lambda e: e.get("level") == 3)
+    if risk_idx is None and l3_setup_idx is None:
+        risk = "waiting"
+    elif l3_setup_idx is not None and \
+            (risk_idx is None or l3_setup_idx > risk_idx):
+        risk = "active"
+    else:
+        risk = "done"
+
+    # signal: done when the latest setup produced a sent alert;
+    # a setup whose L3 was risk-blocked returns to waiting (no alert
+    # was sent); otherwise a fresh setup is in flight.
+    setup_idx = last_index({"setup_detected"})
+    alert_idx = last_index({"signal_alert"})
+    blocked_idx = last_index(
+        {"risk_check"},
+        lambda e: (e.get("meta") or {}).get("result") == "blocked")
+    if setup_idx is None and alert_idx is None:
+        signal = "waiting"
+    elif alert_idx is not None and \
+            (setup_idx is None or alert_idx > setup_idx):
+        signal = "done"
+    elif blocked_idx is not None and setup_idx is not None \
+            and blocked_idx > setup_idx:
+        signal = "waiting"
+    else:
+        signal = "active"
+
+    return [
+        {"stage": "scan", "label": "Market scan", "status": scan},
+        {"stage": "analyze", "label": "Agent analysis",
+         "status": analyze},
+        {"stage": "risk", "label": "Risk check", "status": risk},
+        {"stage": "signal", "label": "Signal alert", "status": signal},
+    ]
 
 
 def _candle_dict(c) -> dict:

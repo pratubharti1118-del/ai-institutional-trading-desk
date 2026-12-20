@@ -1,7 +1,8 @@
 """Command line interface: python -m trading_desk <command>.
 
 Subcommands: demo, backtest, live-btc, dashboard, run (V2 full
-system), init-db, agents-demo, paper-report.  Alert-only
+system), snapshot (GitHub live workshop page), init-db,
+agents-demo, paper-report.  Alert-only
 throughout; live mode polls public Binance data and sends dry-run
 alerts.  There is no order-execution path in this package.
 """
@@ -315,7 +316,7 @@ def _cmd_dashboard(args) -> int:
         _price_stats, synthetic_gold_candles
     gold_candles = synthetic_gold_candles()
     state = {
-        "version": "V2", "alert_only": True,
+        "version": "V3", "alert_only": True,
         "btc": {"status": SYNTHETIC_LABEL, "symbol": "BTCUSDT"},
         "gold": {"status": SYNTHETIC_GOLD_LABEL, "symbol": "XAUUSD"},
         "bots": {
@@ -435,6 +436,17 @@ def _cmd_paper_report(args) -> int:
     storage.close()
     return 0
 
+def _cmd_snapshot(args) -> int:
+    """One live scan -> self-contained dashboard HTML (GitHub Pages)."""
+    from .snapshot import generate_snapshot
+    summary = generate_snapshot(out_path=args.out, db_path=args.db)
+    print(json.dumps(summary, indent=1, default=str))
+    print(f"Snapshot taiyaar: {args.out} "
+          "(BTC source page par labelled hai; Gold MT5 na ho to "
+          "SYNTHETIC labelled rahega)")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="trading_desk",
@@ -477,12 +489,18 @@ def main(argv=None) -> int:
     paper = sub.add_parser("paper-report", help="paper trading performance")
     paper.add_argument("--db", default="data/trading_desk.db")
 
+    snap = sub.add_parser(
+        "snapshot", help="one live scan -> dashboard HTML file")
+    snap.add_argument("--out", default="site/index.html")
+    snap.add_argument("--db", default="data/trading_desk.db")
+
     args = parser.parse_args(argv)
     handlers = {"demo": _cmd_demo, "backtest": _cmd_backtest,
                 "live-btc": _cmd_live_btc, "dashboard": _cmd_dashboard,
                 "run": _cmd_run, "init-db": _cmd_init_db,
                 "agents-demo": _cmd_agents_demo,
-                "paper-report": _cmd_paper_report}
+                "paper-report": _cmd_paper_report,
+                "snapshot": _cmd_snapshot}
     if args.command not in handlers:
         parser.print_help()
         return 2

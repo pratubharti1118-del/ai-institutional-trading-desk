@@ -1,4 +1,4 @@
-# FINAL IMPLEMENTATION REPORT — AI Trading Desk V2
+# FINAL IMPLEMENTATION REPORT — AI Trading Desk V3 (V2 core + event-driven visual office)
 
 Date: 2026-12-20. Status: **built, integrated, run aur tested**
 (alert-only + paper trading). Real-money / auto order execution
@@ -48,7 +48,7 @@ jaan-bujhkar NAHI joda gaya.
   package sirf Windows laptop par gold ke liye.
 
 ## Verification (docs/TEST_REPORT.md, docs/BACKTEST_REPORT.md)
-- 100/100 automated tests pass (pixel-office dashboard tests samet).
+- 126/126 automated tests pass (V3 event + office tests samet).
 - Live BTC scan real public data par OK (spot mirror labelled).
 - Dashboard HTTP/API smoke test pass. RSS ≈ 30 MB.
 - Backtest actual runs par based; saari strategies abhi
@@ -70,3 +70,29 @@ Detail: docs/INSTALLATION_GUIDE.md, docs/TROUBLESHOOTING.md.
 - Agents rule-based hain, LLM nahi (zero-budget). Ollama hook optional hai.
 - Koi strategy proven profitable nahi hai. Pehle paper trading me
   100+ trades, phir hi koi nishkarsh.
+
+## V3 visual office upgrade (2026-12-20)
+- **Event system** (`trading_desk/events.py` + SQLite `desk_events`):
+  asli runtime paths se timestamped events — scan_started/completed,
+  setup_detected (L1/L2/L3), agent_started/finished (task label +
+  stance), handoff (agent -> next agent, Risk -> Macro -> Supervisor
+  chain samet), risk_check (L3 passed/blocked), signal_alert
+  (dry_run labelled), paper_opened/closed, feed_error/recovered.
+  Koi fabricated demo timer nahi; events /api/state me aate hain,
+  saath me task_queue, telegram_alerts, config_summary (no secrets).
+- **Neon 2.5D office dashboard**: KPI strip (System Live, BTC/Gold
+  price+%, signals), do wall charts (asli candles, BSL/SSL/FVG zones
+  latest signal/swing se, labelled), 6 headset robot avatars labelled
+  desks par + Strategy Supervisor badi front desk par, Task Queue,
+  Telegram Alerts, Live Activity feed, bottom nav
+  (Office/Charts/Signals/Tasks/Data/Backtest/Settings).
+  Avatar animation events se chalti hai: agent_started par avatar
+  lounge se desk par chalta hai, monitor glow + typing, handoff par
+  glowing line/envelope dusre agent tak, finished par stance dikha
+  kar lounge wapas. Snapshot mode me latest events replay hote hain.
+  Original canvas/CSS art; agent-office GitHub projects se sirf
+  concept inspiration, clean-room, NOTICE.md me attribution.
+- **Live verification (2026-12-20)**: real BTC spot-mirror candles
+  replay (labelled REPLAY) + live poll se 32 events bane — L3 setup,
+  risk passed, dry-run alert, paper opened, 7/7 agents, 6 handoffs,
+  phir live L1 setup. Gold synthetic labelled raha.

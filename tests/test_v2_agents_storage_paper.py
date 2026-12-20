@@ -166,7 +166,7 @@ class TestRuntimeDashboard(unittest.TestCase):
             with urllib.request.urlopen(
                     f"http://127.0.0.1:{port}/api/state", timeout=5) as resp:
                 state = json.loads(resp.read().decode())
-            self.assertEqual(state["version"], "V2")
+            self.assertEqual(state["version"], "V3")
         finally:
             server.shutdown()
             server.server_close()
