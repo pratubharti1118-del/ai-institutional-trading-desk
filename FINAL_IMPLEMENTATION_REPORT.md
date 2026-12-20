@@ -26,9 +26,16 @@ jaan-bujhkar NAHI joda gaya.
   (100 trades se pehle win-rate claim nahi).
 - **Telegram**: env token ho to asli alert + agent follow-up;
   na ho to dry-run print. Token code/git/DB me kabhi nahi.
-- **Dashboard (professional, V2.1)**: http://127.0.0.1:8765 — dark
-  trading-desk design (laptop + iPad responsive, inline CSS/JS/canvas,
-  koi CDN nahi, offline chalta hai): IST clock + feed-health pills,
+- **Dashboard (pixel-office, V2.2)**: http://127.0.0.1:8765 — original
+  canvas pixel-art trading office (koi copied artwork/branding nahi,
+  inline CSS/JS/canvas, koi CDN/external image nahi, offline chalta
+  hai): scrolling price ticker (BTC spot-mirror + Gold synthetic/MT5
+  label), animated pixel office scene (7 agents apni labelled desks
+  par, bobbing/blinking, wall chart par asli BTC/Gold state candles,
+  stance/naya signal par desk glow, ~10fps throttle,
+  prefers-reduced-motion respect), game-HUD agent cards pixel avatars
+  ke saath, bottom paper-balance HUD strip (simulated, real-money/
+  deposit prompt nahi), IST clock + feed-health pills,
   BTC/Gold cards (last price, window change, source label, candlestick
   chart), L1/L2/L3 signals table (Entry/SL/TP1-3/RR/reasons), 7-agent
   panel (latest verdict + evidence bar), paper panel (net R, equity
@@ -41,7 +48,7 @@ jaan-bujhkar NAHI joda gaya.
   package sirf Windows laptop par gold ke liye.
 
 ## Verification (docs/TEST_REPORT.md, docs/BACKTEST_REPORT.md)
-- 95/95 automated tests pass (dashboard V2.1 tests samet).
+- 100/100 automated tests pass (pixel-office dashboard tests samet).
 - Live BTC scan real public data par OK (spot mirror labelled).
 - Dashboard HTTP/API smoke test pass. RSS ≈ 30 MB.
 - Backtest actual runs par based; saari strategies abhi

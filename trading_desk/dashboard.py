@@ -1,4 +1,9 @@
-"""Professional read-only trading-desk dashboard (V2.1).
+"""Pixel-office read-only trading-desk dashboard (V2.2).
+
+Original pixel art drawn with canvas/CSS only — no external images,
+no CDN, no copied artwork/branding. A ticker strip, game-HUD agent
+cards with pixel avatars, and an animated pixel office scene (wall
+chart fed by real state candles) sit above the V2.1 data sections.
 
 Single HTML page, inline CSS/JS/canvas only — no CDN, works fully
 offline on the user's i3/8GB Windows laptop and on iPad. The page
@@ -108,6 +113,37 @@ align-items:center;font-size:13px;margin:6px 0}
 .bar{height:12px;background:#0d1220;border-radius:99px;overflow:hidden}
 .bar i{display:block;height:100%}
 footer{color:var(--muted);font-size:12.5px;line-height:1.7;padding:6px 4px 24px}
+/* --- V2.2 pixel-office HUD --- */
+.ticker{display:flex;gap:0;overflow:hidden;background:#0a0d16;
+border:1px solid var(--line);border-radius:12px;margin:12px 0;
+font-family:ui-monospace,Menlo,Consolas,monospace}
+.ticker .track{display:flex;gap:44px;padding:10px 18px;white-space:nowrap;
+animation:tick 26s linear infinite}
+.ticker:hover .track{animation-play-state:paused}
+@keyframes tick{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){.ticker .track{animation:none}}
+.ticker b{letter-spacing:.04em}.ticker .src2{color:var(--amber);
+font-size:11.5px}
+.office-card{background:linear-gradient(180deg,#141129,#0d1020);
+border:2px solid #2b2350;border-radius:16px;padding:12px;margin-bottom:14px;
+box-shadow:0 0 0 2px #0a0d16,0 0 22px rgba(124,58,237,.25)}
+.office-card h2{margin:2px 4px 8px;font-size:16px;letter-spacing:.05em}
+canvas#office{width:100%;height:auto;display:block;border-radius:10px;
+image-rendering:pixelated;background:#171334}
+.agent{border-left:5px solid var(--ac,#3b82f6);position:relative}
+.agent .ahead{display:flex;gap:10px;align-items:center}
+canvas.avatar{width:44px;height:44px;image-rendering:pixelated;
+background:#0d1220;border:1px solid var(--line);border-radius:8px;flex:none}
+.agent .role{color:var(--ac);font-family:ui-monospace,Menlo,monospace;
+font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+.agent.glow{box-shadow:0 0 14px var(--ac)}
+.paperhud{display:flex;flex-wrap:wrap;gap:14px;align-items:center;
+justify-content:space-between;background:#0a0d16;border:1px solid var(--line);
+border-radius:14px;padding:14px 18px;margin-bottom:14px;
+font-family:ui-monospace,Menlo,Consolas,monospace}
+.paperhud .bal{font-size:30px;font-weight:800;color:var(--green)}
+.paperhud .bal.neg{color:var(--red)}
+.paperhud .lab{color:var(--muted);font-size:12px;letter-spacing:.1em}
 """
 
 _JS = r"""
@@ -257,6 +293,181 @@ function signalsHtml(){
     <p class="muted">L1 Setup Forming · L2 Setup Confirmed · L3 Trade Activated.
     Ye alerts hain, trade ki salah nahi.</p>`;
 }
+/* --- V2.2 pixel agents: original canvas pixel art, no images --- */
+const AGENT_META=[
+ {short:'TECH', color:'#38bdf8', skin:'#f2c79b', hair:'#1f2937', shirt:'#0284c7'},
+ {short:'LIQ',  color:'#f472b6', skin:'#e8b08a', hair:'#581c87', shirt:'#db2777'},
+ {short:'FLOW', color:'#34d399', skin:'#c68642', hair:'#111827', shirt:'#059669'},
+ {short:'QUANT',color:'#a78bfa', skin:'#f2c79b', hair:'#7c2d12', shirt:'#7c3aed'},
+ {short:'RISK', color:'#fb923c', skin:'#8d5524', hair:'#000000', shirt:'#ea580c'},
+ {short:'MACRO',color:'#facc15', skin:'#e8b08a', hair:'#374151', shirt:'#ca8a04'},
+ {short:'CHIEF',color:'#f8fafc', skin:'#f2c79b', hair:'#e5e7eb', shirt:'#334155'}];
+function agentReport(name){
+  const byName=STATE.agents_by_name||{}; let found=byName[name]||null;
+  Object.values(STATE.agents||{}).forEach(reps=>(reps||[]).forEach(r=>{
+    if(r.agent===name) found=r; }));
+  return found;
+}
+function drawAvatar(cv, meta, stance, frame){
+  if(!cv) return; const x=cv.getContext('2d');
+  cv.width=22; cv.height=22; const P=(a,b,w,h,c)=>{x.fillStyle=c;
+    x.fillRect(a,b,w,h);};
+  P(0,0,22,22,'#0d1220');
+  P(4,18,14,4,meta.shirt);            // shoulders/shirt
+  P(9,16,4,3,meta.skin);              // neck
+  P(5,4,12,12,meta.skin);             // face
+  P(5,3,12,4,meta.hair); P(5,7,2,5,meta.hair); P(15,7,2,5,meta.hair);
+  const blink=(frame%40)>36;
+  if(blink){ P(7,10,3,1,'#111827'); P(12,10,3,1,'#111827'); }
+  else{ P(8,9,2,3,'#111827'); P(12,9,2,3,'#111827'); }
+  P(7,8,3,1,'#111827'); P(12,8,3,1,'#111827');   // brows
+  if(stance==='SUPPORTS'){ P(9,13,4,1,'#166534'); P(8,12,1,1,'#166534');
+    P(13,12,1,1,'#166534'); }
+  else if(stance==='CAUTION'){ P(9,14,4,1,'#991b1b'); }
+  else P(9,13,4,1,'#7c4a2d');
+  P(4,18,14,1,meta.color);            // collar stripe
+  P(18,2,2,2,meta.color);             // HUD corner dot
+}
+function tickerHtml(){
+  const btc=botInfo('BTCUSDT'), gold=botInfo('XAUUSD');
+  const sigs=STATE.active_signals||STATE.signals||[];
+  const item=(sym,b,extra)=>{ const chg=b.change_pct;
+    return `<span><b>${sym}</b> ${fmt(b.last_price)} `+
+    (chg==null?'':`<span class="${chg>=0?'up':'down'}">${chg>=0?'▲':'▼'} ${fmt(Math.abs(chg))}%</span>`)+
+    ` <span class="src2">${extra}</span></span>`; };
+  const goldTag=/SYNTHETIC/i.test(gold.source)?'SYNTHETIC — asli nahi'
+    :/MT5/i.test(gold.source)?'Exness MT5':'source check karo';
+  const btcTag=/spot/i.test(btc.source)?'spot mirror':'Binance public';
+  const row=item('BTC/USDT',btc,btcTag)+item('XAU/USD',gold,goldTag)+
+    `<span><b>SETUPS</b> ${sigs.length} active</span>`+
+    `<span><b>PAPER</b> ${fmt((STATE.paper||{}).net_r)}R simulated</span>`+
+    `<span><b>MODE</b> ALERT-ONLY</span>`;
+  return `<div class="track">${row}${row}</div>`;
+}
+function paperHudHtml(){
+  const p=STATE.paper||{}; const net=p.net_r||0;
+  return `<div><div class="lab">PAPER BALANCE · SIMULATED (asli paisa nahi)</div>
+    <div class="bal ${net<0?'neg':''}">${net>=0?'+':''}${fmt(net)}R</div></div>
+    <div class="muted">open ${esc(p.open_trades??0)} · closed ${esc(p.closed_trades??0)}
+    · win ${esc(p.wins??0)} / loss ${esc(p.losses??0)}<br>
+    ${esc(p.win_rate_label||'INSUFFICIENT SAMPLE')} · deposit/real-money
+    option yahan hai hi nahi</div>`;
+}
+/* --- Pixel office scene --- */
+const OFFICE={frame:0,last:0,known:new Set(),flashUntil:0,raf:0};
+const DESKS=[ // x,y on 480x270 logical canvas, agent index
+ {x:38,y:150},{x:150,y:150},{x:262,y:150},{x:374,y:150},
+ {x:94,y:212},{x:206,y:212},{x:330,y:212}];
+function px(x,a,b,w,h,c){x.fillStyle=c;x.fillRect(a|0,b|0,w|0,h|0);}
+function drawMiniChart(x,a,b,w,h,candles,seed){
+  px(x,a,b,w,h,'#0a1428');
+  if(candles&&candles.length>4){
+    const cs=candles.slice(-28); let hi=-1e18,lo=1e18;
+    cs.forEach(c=>{hi=Math.max(hi,c.high);lo=Math.min(lo,c.low);});
+    const span=(hi-lo)||1, cw=w/cs.length;
+    cs.forEach((c,i)=>{ const up=c.close>=c.open;
+      const y1=b+2+(hi-c.high)/span*(h-4), y2=b+2+(hi-c.low)/span*(h-4);
+      px(x,a+i*cw+cw/2,y1,1,Math.max(1,y2-y1),up?'#22c55e':'#ef4444'); });
+  }else{ x.strokeStyle='#22d3ee'; x.beginPath();
+    for(let i=0;i<w;i+=4){ const y=b+h/2+Math.sin(i/7+seed)*h/4;
+      i?x.lineTo(a+i,y):x.moveTo(a+i,y);} x.stroke(); }
+}
+function drawOffice(){
+  const cv=$('office'); if(!cv) return;
+  const x=cv.getContext('2d'); const W=480,H=270;
+  if(cv.width!==W){cv.width=W;cv.height=H;}
+  const f=OFFICE.frame;
+  // wall + floor
+  px(x,0,0,W,118,'#1b1740'); px(x,0,118,W,H-118,'#241d52');
+  x.strokeStyle='#2e2666'; x.lineWidth=1;
+  for(let i=0;i<W;i+=24){x.beginPath();x.moveTo(i,118);x.lineTo(i-30,H);x.stroke();}
+  for(let i=118;i<H;i+=18){x.beginPath();x.moveTo(0,i);x.lineTo(W,i);x.stroke();}
+  px(x,0,114,W,4,'#7c3aed'); px(x,0,118,W,2,'#22d3ee');
+  // neon frame corners
+  px(x,4,4,26,3,'#ec4899');px(x,4,4,3,26,'#ec4899');
+  px(x,W-30,4,26,3,'#ec4899');px(x,W-7,4,3,26,'#ec4899');
+  // banners
+  [36,W-58].forEach(bx=>{px(x,bx,16,22,44,'#241d52');
+    px(x,bx,16,22,3,'#facc15');px(x,bx+6,30,10,10,'#0d1220');
+    px(x,bx+9,33,4,4,'#22d3ee');});
+  // big wall chart: alternate BTC / Gold every ~8s
+  const showGold=(Math.floor(f/80)%2)===1;
+  const sym=showGold?'XAUUSD':'BTCUSDT'; const bot=botInfo(sym);
+  px(x,128,12,224,92,'#0a0d16'); px(x,128,12,224,3,'#22d3ee');
+  x.fillStyle='#e8ecf4'; x.font='bold 9px monospace';
+  const srcTag=showGold?(/SYNTHETIC/i.test(bot.source)?'SYNTHETIC':'MT5')
+                       :(/spot/i.test(bot.source)?'spot mirror':'public');
+  x.fillText((showGold?'XAU/USD':'BTC/USDT')+' 5M · '+srcTag+' · '+
+             fmt(bot.last_price),136,24);
+  drawMiniChart(x,134,30,212,62,bot.candles,showGold?3:1);
+  x.fillStyle='#4ade80'; x.font='8px monospace';
+  const sigs=STATE.active_signals||STATE.signals||[];
+  x.fillText('LIVE DESK · '+sigs.length+' SETUPS · ALERT-ONLY',176,100);
+  // plants + sofa + server rack
+  [14,W-30].forEach(bx=>{px(x,bx,88,14,16,'#7c4a2d');
+    px(x,bx+4,72,6,18,'#166534');px(x,bx,78,6,12,'#22c55e');
+    px(x,bx+9,78,6,12,'#15803d');});
+  px(x,196,246,88,16,'#3b2d6b');px(x,196,238,88,10,'#4c3a8a');
+  px(x,206,242,28,8,'#5b4aa3');px(x,246,242,28,8,'#5b4aa3');
+  px(x,436,196,34,64,'#111827');px(x,436,196,34,3,'#22d3ee');
+  for(let i=0;i<6;i++){px(x,440,204+i*9,26,5,'#1f2937');
+    px(x,462,205+i*9,3,3,(f+i)%3?'#22c55e':'#14532d');}
+  // desks + agents
+  const names=(STATE.agent_names&&STATE.agent_names.length)
+    ?STATE.agent_names:window.__AGENT_NAMES__;
+  DESKS.forEach((d,i)=>{
+    const meta=AGENT_META[i], rep=agentReport(names[i]);
+    const stance=rep?(rep.stance||'NEUTRAL'):'WAITING';
+    const glow=stance==='SUPPORTS'||stance==='CAUTION'||
+               Date.now()<OFFICE.flashUntil;
+    if(glow){x.save();x.shadowColor=meta.color;x.shadowBlur=14;
+      px(x,d.x-4,d.y-16,84,52,'rgba(0,0,0,0)');x.restore();
+      x.strokeStyle=meta.color;x.strokeRect(d.x-4.5,d.y-16.5,84,52);}
+    // desk + monitors
+    px(x,d.x,d.y+18,76,6,'#3f3a5e');px(x,d.x+4,d.y+24,5,12,'#2b2748');
+    px(x,d.x+67,d.y+24,5,12,'#2b2748');
+    const flick=((f+i*3)%17)===0;
+    px(x,d.x+2,d.y-8,22,16,'#0a0d16');
+    drawMiniChart(x,d.x+3,d.y-7,20,14,
+      botInfo(i%2?'XAUUSD':'BTCUSDT').candles,i*2);
+    px(x,d.x+52,d.y-8,22,16,'#0a0d16');
+    px(x,d.x+53,d.y-7,20,14,flick?'#123':'#0a2e1a');
+    for(let r=0;r<4;r++)px(x,d.x+55,d.y-4+r*3,10+((i+r)%3)*3,1,'#4ade80');
+    // character (bobbing)
+    const bob=(f+i*2)%8<4?0:1, cx=d.x+38, cy=d.y+2+bob;
+    px(x,cx-11,cy+12,22,10,meta.shirt);
+    px(x,cx-8,cy-6,16,15,meta.skin);
+    px(x,cx-8,cy-9,16,5,meta.hair);px(x,cx-8,cy-4,3,7,meta.hair);
+    px(x,cx+5,cy-4,3,7,meta.hair);
+    const blink=((f+i*7)%44)>40;
+    if(blink){px(x,cx-5,cy+2,4,1,'#111827');px(x,cx+2,cy+2,4,1,'#111827');}
+    else{px(x,cx-4,cy+1,3,4,'#111827');px(x,cx+2,cy+1,3,4,'#111827');}
+    px(x,cx-2,cy+7,5,1,stance==='CAUTION'?'#991b1b':'#7c4a2d');
+    px(x,cx-13,cy+16,8,3,meta.skin);px(x,cx+5,cy+16,8,3,meta.skin);
+    // chair + name plate
+    px(x,cx-13,cy+20,26,4,'#1f2937');
+    px(x,d.x+18,d.y+27,40,9,'#0a0d16');
+    x.fillStyle=meta.color;x.font='bold 7px monospace';
+    x.fillText(meta.short,d.x+38-meta.short.length*2.2,d.y+34);
+    // stance dot
+    px(x,d.x+70,d.y-14,5,5,stance==='SUPPORTS'?'#22c55e':
+       stance==='CAUTION'?'#ef4444':stance==='UNAVAILABLE'?'#f59e0b':'#64748b');
+  });
+}
+function officeLoop(ts){
+  const reduced=window.matchMedia&&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(reduced){ drawOffice(); return; }
+  if(ts-OFFICE.last>=100){ OFFICE.last=ts; OFFICE.frame++;
+    drawOffice();
+    document.querySelectorAll('canvas.avatar').forEach((cv,i)=>{
+      const names=(STATE.agent_names&&STATE.agent_names.length)
+        ?STATE.agent_names:window.__AGENT_NAMES__;
+      const rep=agentReport(names[i]);
+      drawAvatar(cv,AGENT_META[i],rep?rep.stance:'WAITING',OFFICE.frame);});
+  }
+  OFFICE.raf=requestAnimationFrame(officeLoop);
+}
 function agentsHtml(){
   const names=STATE.agent_names&&STATE.agent_names.length
     ? STATE.agent_names : window.__AGENT_NAMES__;
@@ -264,17 +475,22 @@ function agentsHtml(){
   const latest={};
   Object.values(STATE.agents||{}).forEach(reps=>(reps||[]).forEach(r=>{
     if(r.agent) latest[r.agent]=r; }));
-  return `<div class="agents">`+names.map(n=>{
-    const r=latest[n]||byName[n];
-    if(!r) return `<div class="agent"><div class="nm">${esc(n)}</div>
+  return `<div class="agents">`+names.map((n,i)=>{
+    const r=latest[n]||byName[n]; const meta=AGENT_META[i]||AGENT_META[0];
+    const head=`<div class="ahead"><canvas class="avatar" data-agent="${i}"></canvas>
+      <div><div class="role">${meta.short}</div>
+      <div class="nm">${esc(n)}</div></div></div>`;
+    if(!r) return `<div class="agent" style="--ac:${meta.color}">${head}
       <p><span class="stance st-WAITING">WAITING</span></p>
+      <div class="confbar"><i style="width:0%"></i></div>
       <p class="muted">L2/L3 setup ka intezaar hai — setup bante hi ye agent
       research context dega. Signal iske bina bhi turant jaata hai.</p></div>`;
     const conf=r.confidence==null?null:Math.round(r.confidence*100);
-    return `<div class="agent"><div class="nm">${esc(n)}</div>
+    const glow=(r.stance==='SUPPORTS'||r.stance==='CAUTION')?' glow':'';
+    return `<div class="agent${glow}" style="--ac:${meta.color}">${head}
       <p><span class="stance st-${esc(r.stance||'NEUTRAL')}">${esc(r.stance||'NEUTRAL')}</span>
       ${conf==null?'':`<span class="muted"> evidence ${conf}%</span>`}</p>
-      ${conf==null?'':`<div class="confbar"><i style="width:${conf}%"></i></div>`}
+      ${conf==null?'':`<div class="confbar"><i style="width:${conf}%;background:${meta.color}"></i></div>`}
       <p class="muted">${esc(r.summary||'')}</p>
       ${r.setup_id?`<p class="muted">Setup: ${esc(r.setup_id)}</p>`:''}</div>`;
   }).join('')+`</div>
@@ -357,6 +573,11 @@ function render(){
                       + botCard('XAUUSD','Gold Bot','🥇','#eab308');
   drawCandles($('chart-BTCUSDT'), btc.candles, '#f7931a');
   drawCandles($('chart-XAUUSD'), gold.candles, '#eab308');
+  $('ticker').innerHTML = tickerHtml();
+  $('paperhud').innerHTML = paperHudHtml();
+  sigs.forEach(sg=>{ const id=sg.setup_id||JSON.stringify(sg);
+    if(!OFFICE.known.has(id)){ if(OFFICE.known.size)
+      OFFICE.flashUntil=Date.now()+4000; OFFICE.known.add(id); } });
   $('signals').innerHTML = signalsHtml();
   $('agents').innerHTML = agentsHtml();
   $('paper').innerHTML = paperHtml();
@@ -380,6 +601,7 @@ async function refresh(){
     if(r.ok){ STATE=await r.json(); render(); } }catch(e){}
 }
 render();
+requestAnimationFrame(officeLoop);
 if(!SNAPSHOT) setInterval(refresh,15000);
 window.addEventListener('resize',()=>render());
 """
@@ -420,7 +642,7 @@ def render_dashboard(state: dict, *, snapshot: bool = False) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI Trading Desk V2 — Professional Dashboard</title>
+<title>AI Trading Desk V2 — Pixel Office Dashboard</title>
 <style>{_CSS}</style>
 </head>
 <body>
@@ -437,6 +659,12 @@ def render_dashboard(state: dict, *, snapshot: bool = False) -> str:
 review ke liye hain; kuch bhi automatically trade nahi hota. Koi strategy
 abhi proven profitable nahi hai.</div>
 {snap_banner}
+<div class="ticker" id="ticker" aria-label="Price ticker"></div>
+<section class="office-card"><h2>🏢 PIXEL TRADING OFFICE — 7 Agents Live Desk
+<span class="muted">(wall chart BTC/Gold badal-badal kar asli state candles
+dikhata hai; desk glow = agent SUPPORTS/CAUTION ya naya signal)</span></h2>
+<canvas id="office" width="480" height="270"
+aria-label="Pixel art trading office with seven agents"></canvas></section>
 <section class="kpis" id="kpis"></section>
 <section class="grid2" id="bots"></section>
 <section class="card"><h2>📡 Active Signals — L1 / L2 / L3</h2>
@@ -452,6 +680,7 @@ abhi proven profitable nahi hai.</div>
   <div id="feedlog"></div></div>
 </section>
 <section class="card"><h2>⚙️ Strategies</h2><div id="strategies"></div></section>
+<section class="paperhud" id="paperhud"></section>
 <footer><span id="updated"></span><br>
 Data labels hamesha sach bolte hain: BTC spot-mirror matlab futures nahi,
 SYNTHETIC matlab asli Gold data nahi, broker tick volume order flow nahi

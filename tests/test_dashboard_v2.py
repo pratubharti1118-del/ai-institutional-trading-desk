@@ -131,7 +131,7 @@ class TestDashboardEndpoints(unittest.TestCase):
                 with urllib.request.urlopen(
                         f"http://127.0.0.1:{port}/", timeout=5) as r:
                     html = r.read().decode()
-                self.assertIn("Professional Dashboard", html)
+                self.assertIn("Pixel Office Dashboard", html)
                 self.assertIn("SYNTHETIC GOLD", html)
                 with urllib.request.urlopen(
                         f"http://127.0.0.1:{port}/api/health",
